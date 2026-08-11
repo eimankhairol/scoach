@@ -10,3 +10,8 @@ export const getActivities = () => api.get('/strava/activities');
 export const getStats = () => api.get('/strava/stats');
 export const getCoachInsight = (activities, profile) => api.post('/ai/coach', { activities, profile });
 export const logout = () => api.get('/auth/logout');
+export const getWeeklyAnalytics = (type = "all") =>
+  api.get(`/analytics/weekly?type=${type}`);
+export const getAnalyticsSummary = () =>
+  api.get('/analytics/summary');
+export const getTrainingTrend = () => api.get('/analytics/trend');

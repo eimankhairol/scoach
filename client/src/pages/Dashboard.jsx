@@ -1,10 +1,22 @@
 // src/pages/Dashboard.jsx
 import { useEffect, useState } from "react";
+
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
   LineChart, Line, CartesianGrid, PieChart, Pie, Cell
 } from "recharts";
-import { getMe, getActivities, getStats, getCoachInsight, logout } from "../utils/api";
+
+import {
+  getMe,
+  getActivities,
+  getStats,
+  getWeeklyAnalytics,
+  getAnalyticsSummary,
+  getCoachInsight,
+  logout,
+  getTrainingTrend
+} from "../utils/api";
+
 import AICoach from "../components/AICoach";
 import Activities from "../components/Activities";
 import Share from "../components/Share";
@@ -32,23 +44,6 @@ function secsToHHMM(secs) {
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
-// Group activities by week for bar chart
-function groupByWeek(activities) {
-  const weeks = {};
-  activities.forEach(a => {
-    const date = new Date(a.start_date_local);
-    // Get Monday of that week
-    const day = date.getDay();
-    const diff = date.getDate() - day + (day === 0 ? -6 : 1);
-    const monday = new Date(date.setDate(diff));
-    const key = monday.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-    if (!weeks[key]) weeks[key] = 0;
-    weeks[key] += a.distance;
-  });
-  return Object.entries(weeks)
-    .slice(-8)
-    .map(([week, dist]) => ({ week, km: parseFloat(metersToKm(dist)) }));
-}
 
 // Group by activity type for pie
 function groupByType(activities) {
@@ -94,7 +89,9 @@ const CustomTooltip = ({ active, payload, label }) => {
     return (
       <div style={s.tooltip}>
         <p style={{ color: "#aaa", fontSize: 12, marginBottom: 4 }}>{label}</p>
-        <p style={{ color: ORANGE, fontWeight: 700 }}>{payload[0].value} {payload[0].name}</p>
+       <p style={{ color: ORANGE, fontWeight: 700 }}>
+        {Number(payload[0].value).toFixed(1)} {payload[0].name}
+      </p>
       </div>
     );
   }
@@ -107,6 +104,10 @@ export default function Dashboard() {
   const [athlete, setAthlete] = useState(null);
   const [activities, setActivities] = useState([]);
   const [stats, setStats] = useState(null);
+  const [weeklyAnalytics, setWeeklyAnalytics] = useState([]);
+  const [weeklyType, setWeeklyType] = useState("all");
+  const [summary, setSummary] = useState(null);
+  const [trainingTrend, setTrainingTrend] = useState(null);
   const [insight, setInsight] = useState("");
   const [insightLoading, setInsightLoading] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -116,16 +117,41 @@ export default function Dashboard() {
   useEffect(() => {
     async function load() {
       try {
-        const [meRes, actRes, statsRes] = await Promise.all([
+        const [
+          meRes,
+          actRes,
+          statsRes,
+          analyticsRes,
+          summaryRes,
+          trendRes
+        ] = await Promise.all([
           getMe(),
           getActivities(),
           getStats(),
+          getWeeklyAnalytics(),
+          getAnalyticsSummary(),
+          getTrainingTrend(),
         ]);
+
+        console.log("📊 SUMMARY:", summaryRes.data);
+        console.log("📈 TRAINING TREND:", trendRes.data);
+
         setAthlete(meRes.data);
         setActivities(actRes.data);
         setStats(statsRes.data);
+        setWeeklyAnalytics(analyticsRes.data);
+        setSummary(summaryRes.data);
+        setTrainingTrend(trendRes.data);
       } catch (err) {
-        setError("Failed to load data. Make sure your backend is running.");
+        console.error("❌ Dashboard load error:", err);
+        console.error("Response:", err.response?.data);
+        console.error("Status:", err.response?.status);
+
+        setError(
+          err.response?.data?.error ||
+          err.message ||
+          "Failed to load dashboard data."
+        );
       } finally {
         setLoading(false);
       }
@@ -133,6 +159,22 @@ export default function Dashboard() {
     load();
   }, []);
 
+  async function changeWeeklyType(type) {
+    try {
+      console.log("🔄 Changing weekly type to:", type);
+
+      setWeeklyType(type);
+
+      const res = await getWeeklyAnalytics(type);
+
+      console.log("📊 New weekly data:", res.data);
+
+      setWeeklyAnalytics(res.data);
+    } catch (err) {
+      console.error("❌ Weekly analytics error:", err);
+      console.error("Response:", err.response?.data);
+    }
+  }
   async function fetchInsight() {
     setInsightLoading(true);
     try {
@@ -163,16 +205,17 @@ export default function Dashboard() {
     </div>
   );
 
-  const weeklyData = groupByWeek(activities);
+  const weeklyData = weeklyAnalytics.map(week => ({
+    week: formatDate(week.week),
+    km: parseFloat(week.total_km),
+  }));
   const typeData = groupByType(activities);
   const paceData = paceTrend(activities);
 
-  const totalRuns = activities.filter(a => a.type === "Run").length;
-  const totalKm = activities.reduce((sum, a) => sum + a.distance, 0);
-  const totalTime = activities.reduce((sum, a) => sum + a.moving_time, 0);
-  const avgDistance = totalRuns > 0
-    ? metersToKm(activities.filter(a => a.type === "Run").reduce((s, a) => s + a.distance, 0) / totalRuns)
-    : 0;
+  const totalRuns = Number(summary?.total_runs || 0);
+  const totalKm = Number(summary?.total_distance_km || 0);
+  const totalTimeHours = Number(summary?.total_training_hours || 0);
+  const avgDistance = Number(summary?.avg_run_distance_km || 0);
 
   return (
     <div style={s.root}>
@@ -217,7 +260,7 @@ export default function Dashboard() {
         <div style={s.header}>
           <div>
             <h1 style={s.headerTitle}>Dashboard</h1>
-            <p style={s.headerSub}>Last 30 activities</p>
+            <p style={s.headerSub}>Last 6 months</p>
           </div>
           <button onClick={fetchInsight} style={s.aiBtn} disabled={insightLoading}>
             {insightLoading ? "Analyzing..." : "Get AI Report"}
@@ -234,27 +277,125 @@ export default function Dashboard() {
 
         {/* Stat cards */}
         <div style={s.statGrid}>
-          <StatCard label="Total Distance" value={`${metersToKm(totalKm)} km`} sub="last 30 activities" />
-          <StatCard label="Total Time" value={secsToHHMM(totalTime)} sub="moving time" />
-          <StatCard label="Activities" value={activities.length} sub={`${totalRuns} runs`} />
-          <StatCard label="Avg Run Distance" value={`${avgDistance} km`} sub="per run" />
+          <StatCard
+            label="Total Distance"
+            value={`${totalKm.toFixed(1)} km`}
+            sub="last 6 months"
+          />
+
+          <StatCard
+            label="Total Time"
+            value={`${Math.floor(totalTimeHours)}h ${Math.round((totalTimeHours % 1) * 60)}m`}
+            sub="moving time"
+          />
+
+          <StatCard
+            label="Activities"
+            value={summary?.total_activities || 0}
+            sub={`${totalRuns} runs`}
+          />
+
+          <StatCard
+            label="Avg Run Distance"
+            value={`${avgDistance.toFixed(1)} km`}
+            sub="per run"
+          />
         </div>
+
+        {trainingTrend && (
+        <div style={s.trendCard}>
+          <div>
+            <span style={s.trendLabel}>Training Volume</span>
+
+            <div style={s.trendValue}>
+              {trainingTrend.trend_pct >= 0 ? "↑" : "↓"}{" "}
+              {Math.abs(Number(trainingTrend.trend_pct)).toFixed(1)}%
+            </div>
+
+            <p style={s.trendDescription}>
+              Average weekly volume{" "}
+              {trainingTrend.trend_pct >= 0 ? "increased" : "decreased"}{" "}
+              compared with the previous 4-week period.
+            </p>
+          </div>
+
+          <div style={s.trendStats}>
+          <div style={s.trendStat}>
+            <span style={s.trendStatLabel}>Recent 4 weeks</span>
+            <strong style={s.trendStatValue}>
+              {Number(trainingTrend.recent_avg_weekly_km).toFixed(1)} km/week
+            </strong>
+          </div>
+
+          <div style={s.trendStat}>
+            <span style={s.trendStatLabel}>Previous 4 weeks</span>
+            <strong style={s.trendStatValue}>
+              {Number(trainingTrend.previous_avg_weekly_km).toFixed(1)} km/week
+            </strong>
+          </div>
+        </div>
+        </div>
+)}
 
         {/* Charts row */}
         <div style={s.chartsRow}>
           {/* Weekly mileage bar chart */}
           <div style={s.chartCard}>
-            <SectionTitle>Weekly Distance (km)</SectionTitle>
+            <div style={s.chartHeader}>
+              <SectionTitle>Weekly Distance (km)</SectionTitle>
+
+              <div style={s.chartFilters}>
+                {[
+                  { label: "All", value: "all" },
+                  { label: "Running", value: "run" },
+                  { label: "Cycling", value: "ride" },
+                ].map(option => (
+                  <button
+                    key={option.value}
+                    onClick={() => changeWeeklyType(option.value)}
+                    style={{
+                      ...s.filterButton,
+                      ...(weeklyType === option.value ? s.filterButtonActive : {}),
+                    }}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <ResponsiveContainer width="100%" height={200}>
-              <BarChart data={weeklyData} margin={{ top: 5, right: 10, left: -20, bottom: 5 }}>
-                <XAxis dataKey="week" tick={{ fill: "#555", fontSize: 11 }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fill: "#555", fontSize: 11 }} axisLine={false} tickLine={false} />
-                <Tooltip content={<CustomTooltip />} cursor={{ fill: "rgba(255,255,255,0.03)" }} />
-                <Bar dataKey="km" name="km" fill={ORANGE} radius={[4, 4, 0, 0]} />
+              <BarChart
+                data={weeklyData}
+                margin={{ top: 5, right: 10, left: -20, bottom: 5 }}
+              >
+                <XAxis
+                  dataKey="week"
+                  tick={{ fill: "#555", fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+
+                <YAxis
+                  tick={{ fill: "#555", fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+
+                <Tooltip
+                  content={<CustomTooltip />}
+                  cursor={{ fill: "rgba(255,255,255,0.03)" }}
+                />
+
+                <Bar
+                  dataKey="km"
+                  name="km"
+                  fill={ORANGE}
+                  radius={[4, 4, 0, 0]}
+                />
               </BarChart>
             </ResponsiveContainer>
           </div>
-
           {/* Activity type pie */}
           <div style={{ ...s.chartCard, maxWidth: 260 }}>
             <SectionTitle>Activity Types</SectionTitle>
@@ -593,5 +734,85 @@ const s = {
     borderTop: `3px solid ${ORANGE}`,
     borderRadius: "50%",
     animation: "spin 0.8s linear infinite",
+  },
+  
+  trendCard: {
+  background: CARD,
+  border: "1px solid rgba(255,255,255,0.06)",
+  borderRadius: 12,
+  padding: "20px 24px",
+  display: "flex",
+  justifyContent: "space-between",
+  alignItems: "center",
+  gap: 24,
+  },
+
+  trendLabel: {
+    fontSize: 11,
+    color: "#555",
+    textTransform: "uppercase",
+    letterSpacing: 1,
+  },
+
+  trendValue: {
+    fontFamily: "'Bebas Neue', sans-serif",
+    fontSize: 32,
+    color: ORANGE,
+    marginTop: 4,
+  },
+
+  trendDescription: {
+    fontSize: 13,
+    color: "#777",
+    marginTop: 4,
+  },
+
+  trendStats: {
+    display: "flex",
+    gap: 32,
+  },
+
+  trendStat: {
+  display: "flex",
+  flexDirection: "column",
+  gap: 4,
+  },
+
+  trendStatLabel: {
+    fontSize: 11,
+    color: "#555",
+  },
+
+  trendStatValue: {
+    fontSize: 15,
+    color: "#ddd",
+  },
+
+  chartHeader: {
+  display: "flex",
+  justifyContent: "space-between",
+  alignItems: "center",
+  marginBottom: 16,
+  },
+
+  chartFilters: {
+    display: "flex",
+    gap: 6,
+  },
+
+  filterButton: {
+    background: "transparent",
+    border: "1px solid rgba(255,255,255,0.08)",
+    color: "#555",
+    borderRadius: 6,
+    padding: "5px 10px",
+    fontSize: 11,
+    cursor: "pointer",
+  },
+
+  filterButtonActive: {
+    background: "rgba(252,76,2,0.1)",
+    border: `1px solid ${ORANGE}`,
+    color: ORANGE,
   },
 };
