@@ -12,14 +12,19 @@ import {
   getStats,
   getWeeklyAnalytics,
   getAnalyticsSummary,
+  getActivityTypeBreakdown,
+  getPaceAnalysis,
+  getPaceTrend,
   getCoachInsight,
   logout,
-  getTrainingTrend
+  getTrainingTrend,
+  getWeeklyPerformance
 } from "../utils/api";
 
 import AICoach from "../components/AICoach";
 import Activities from "../components/Activities";
 import Share from "../components/Share";
+import Performance from "./Performance";
 
 const ORANGE = "#fc4c02";
 const DARK = "#111";
@@ -44,6 +49,21 @@ function secsToHHMM(secs) {
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
+function formatPace(decimalMinutes) {
+  if (decimalMinutes == null || isNaN(decimalMinutes)) {
+    return "--";
+  }
+
+  const minutes = Math.floor(decimalMinutes);
+  const seconds = Math.round((decimalMinutes - minutes) * 60);
+
+  // Handle cases where rounding gives 60 seconds
+  if (seconds === 60) {
+    return `${minutes + 1}:00`;
+  }
+
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
 
 // Group by activity type for pie
 function groupByType(activities) {
@@ -55,16 +75,7 @@ function groupByType(activities) {
 }
 
 // Last 10 runs pace trend
-function paceTrend(activities) {
-  return activities
-    .filter(a => a.type === "Run" && a.distance > 0)
-    .slice(0, 10)
-    .reverse()
-    .map(a => ({
-      date: formatDate(a.start_date_local),
-      pace: parseFloat((a.moving_time / (a.distance / 1000) / 60).toFixed(2)),
-    }));
-}
+
 
 // ─── Subcomponents ───────────────────────────────────────────────────────────
 
@@ -98,6 +109,62 @@ const CustomTooltip = ({ active, payload, label }) => {
   return null;
 };
 
+const PaceTooltip = ({ active, payload, label }) => {
+  if (active && payload && payload.length) {
+    return (
+      <div style={s.tooltip}>
+        <p style={{ color: "#aaa", fontSize: 12, marginBottom: 6 }}>
+          {label}
+        </p>
+
+        {payload.map((item, index) => (
+          <p
+            key={index}
+            style={{
+              color: item.dataKey === "pace" ? ORANGE : "#888",
+              fontWeight: 700,
+              marginTop: 3,
+            }}
+          >
+            {item.name}: {formatPace(Number(item.value))} /km
+          </p>
+        ))}
+      </div>
+    );
+  }
+
+  return null;
+};
+
+const PerformanceTooltip = ({ active, payload, label }) => {
+  if (active && payload && payload.length) {
+    return (
+      <div style={s.tooltip}>
+        <p style={{ color: "#aaa", fontSize: 12, marginBottom: 6 }}>
+          {label}
+        </p>
+
+        {payload.map((item, index) => (
+          <p
+            key={index}
+            style={{
+              color: item.dataKey === "volume" ? ORANGE : "#888",
+              fontWeight: 700,
+              marginTop: 3,
+            }}
+          >
+            {item.dataKey === "volume"
+              ? `Training volume: ${Number(item.value).toFixed(1)} km`
+              : `Running pace: ${formatPace(Number(item.value))} /km`}
+          </p>
+        ))}
+      </div>
+    );
+  }
+
+  return null;
+};
+
 // ─── Main Dashboard ──────────────────────────────────────────────────────────
 
 export default function Dashboard() {
@@ -106,8 +173,13 @@ export default function Dashboard() {
   const [stats, setStats] = useState(null);
   const [weeklyAnalytics, setWeeklyAnalytics] = useState([]);
   const [weeklyType, setWeeklyType] = useState("all");
+  const [weeklyPerformance, setWeeklyPerformance] = useState([]);
+  const [timeRange, setTimeRange] = useState("6m");
   const [summary, setSummary] = useState(null);
+  const [activityTypes, setActivityTypes] = useState([]);
   const [trainingTrend, setTrainingTrend] = useState(null);
+  const [paceTrendData, setPaceTrendData] = useState([]);
+  const [paceAnalysis, setPaceAnalysis] = useState(null);
   const [insight, setInsight] = useState("");
   const [insightLoading, setInsightLoading] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -118,20 +190,28 @@ export default function Dashboard() {
     async function load() {
       try {
         const [
-          meRes,
-          actRes,
-          statsRes,
-          analyticsRes,
-          summaryRes,
-          trendRes
-        ] = await Promise.all([
-          getMe(),
-          getActivities(),
-          getStats(),
-          getWeeklyAnalytics(),
-          getAnalyticsSummary(),
-          getTrainingTrend(),
-        ]);
+            meRes,
+            actRes,
+            statsRes,
+            analyticsRes,
+            summaryRes,
+            activityTypesRes,
+            trendRes,
+            paceRes,
+            paceTrendRes,
+            performanceRes
+          ] = await Promise.all([
+            getMe(),
+            getActivities(),
+            getStats(),
+            getWeeklyAnalytics("all", "6m"),
+            getAnalyticsSummary("6m"),
+            getActivityTypeBreakdown("6m"),
+            getTrainingTrend("all", "6m"),
+            getPaceAnalysis("6m"),
+            getPaceTrend("6m"),
+            getWeeklyPerformance("6m"),
+          ]);
 
         console.log("📊 SUMMARY:", summaryRes.data);
         console.log("📈 TRAINING TREND:", trendRes.data);
@@ -141,7 +221,11 @@ export default function Dashboard() {
         setStats(statsRes.data);
         setWeeklyAnalytics(analyticsRes.data);
         setSummary(summaryRes.data);
+        setActivityTypes(activityTypesRes.data);
         setTrainingTrend(trendRes.data);
+        setPaceAnalysis(paceRes.data);
+        setPaceTrendData(paceTrendRes.data);
+        setWeeklyPerformance(performanceRes.data);
       } catch (err) {
         console.error("❌ Dashboard load error:", err);
         console.error("Response:", err.response?.data);
@@ -160,21 +244,65 @@ export default function Dashboard() {
   }, []);
 
   async function changeWeeklyType(type) {
+  try {
+    console.log("📊 Changing activity type to:", type);
+
+    setWeeklyType(type);
+
+    const [weeklyRes, trendRes] = await Promise.all([
+      getWeeklyAnalytics(type, timeRange),
+      getTrainingTrend(type, timeRange),
+    ]);
+
+    setWeeklyAnalytics(weeklyRes.data);
+    setTrainingTrend(trendRes.data);
+
+  } catch (err) {
+    console.error("❌ Activity type change error:", err);
+  }
+}
+
+  async function changeTimeRange(range) {
     try {
-      console.log("🔄 Changing weekly type to:", type);
+      console.log("📅 Changing dashboard range to:", range);
 
-      setWeeklyType(type);
+      setTimeRange(range);
 
-      const res = await getWeeklyAnalytics(type);
+      const [
+        weeklyRes,
+        summaryRes,
+        activityTypesRes,
+        trendRes,
+        paceRes,
+        paceTrendRes,
+        performanceRes
+      ] = await Promise.all([
+        getWeeklyAnalytics(weeklyType, range),
+        getAnalyticsSummary(range),
+        getActivityTypeBreakdown(range),
+        getTrainingTrend(weeklyType, range),
+        getPaceAnalysis(range),
+        getPaceTrend(range),
+        getWeeklyPerformance(range),
+      ]);
 
-      console.log("📊 New weekly data:", res.data);
+      console.log("📊 New weekly data:", weeklyRes.data);
+      console.log("📊 New summary:", summaryRes.data);
+      console.log("📈 New training trend:", trendRes.data);
 
-      setWeeklyAnalytics(res.data);
+      setWeeklyAnalytics(weeklyRes.data);
+      setSummary(summaryRes.data);
+      setActivityTypes(activityTypesRes.data);
+      setTrainingTrend(trendRes.data);
+      setPaceTrendData(paceTrendRes.data);
+      setWeeklyPerformance(performanceRes.data);
+
     } catch (err) {
-      console.error("❌ Weekly analytics error:", err);
+      console.error("❌ Time range error:", err);
       console.error("Response:", err.response?.data);
     }
   }
+
   async function fetchInsight() {
     setInsightLoading(true);
     try {
@@ -209,14 +337,41 @@ export default function Dashboard() {
     week: formatDate(week.week),
     km: parseFloat(week.total_km),
   }));
-  const typeData = groupByType(activities);
-  const paceData = paceTrend(activities);
+  const typeData = activityTypes.map(type => ({
+    name: type.name,
+    value: Number(type.value),
+  }));
+  const paceData = paceTrendData.map((run, index, arr) => {
+    const pace = Number(run.pace_min_per_km);
+
+    const start = Math.max(0, index - 6);
+    const recentRuns = arr
+      .slice(start, index + 1)
+      .map(r => Number(r.pace_min_per_km));
+
+    const rollingAverage =
+      recentRuns.reduce((sum, value) => sum + value, 0) /
+      recentRuns.length;
+
+    return {
+      date: formatDate(run.start_date),
+      pace,
+      rollingPace: rollingAverage,
+    };
+});
 
   const totalRuns = Number(summary?.total_runs || 0);
   const totalKm = Number(summary?.total_distance_km || 0);
   const totalTimeHours = Number(summary?.total_training_hours || 0);
   const avgDistance = Number(summary?.avg_run_distance_km || 0);
-
+  const performanceData = weeklyPerformance.map(week => ({
+  date: formatDate(week.week),
+  volume: Number(week.total_km),
+  pace:
+    week.avg_pace_min_per_km !== null
+      ? Number(week.avg_pace_min_per_km)
+      : null,
+}));
   return (
     <div style={s.root}>
       {/* Sidebar */}
@@ -235,12 +390,13 @@ export default function Dashboard() {
 
         <nav style={s.nav}>
           {[
-            { icon: "📊", label: "Dashboard", id: "dashboard" },
-            { icon: "🏃", label: "Activities", id: "activities" },
-            { icon: "🤖", label: "AI Coach", id: "coach" },
-            { icon: "📤", label: "Share", id: "share" },
+              { icon: "📊", label: "Dashboard", id: "dashboard" },
+              { icon: "🏃", label: "Activities", id: "activities" },
+              { icon: "📈", label: "Performance", id: "performance" },
+              { icon: "🤖", label: "AI Coach", id: "coach" },
+              { icon: "📤", label: "Share", id: "share" },
             ].map(item => (
-            <div key={item.id} onClick={() => setActiveTab(item.id)}
+                        <div key={item.id} onClick={() => setActiveTab(item.id)}
                 style={{ ...s.navItem, ...(activeTab === item.id ? s.navItemActive : {}) }}>
                 {item.icon} {item.label}
             </div>
@@ -254,17 +410,64 @@ export default function Dashboard() {
       <main style={s.main}>
         {activeTab === "coach" && <AICoach activities={activities} />}
         {activeTab === "activities" && <Activities activities={activities} />}
+        {activeTab === "performance" && (
+          <Performance
+            paceData={paceData}
+            performanceData={performanceData}
+            timeRange={timeRange}
+            changeTimeRange={changeTimeRange}
+          />
+        )}
         {activeTab === "share" && <Share activities={activities} athlete={athlete} />}
         {activeTab === "dashboard" && <>
+        
+
         {/* Header */}
         <div style={s.header}>
           <div>
             <h1 style={s.headerTitle}>Dashboard</h1>
-            <p style={s.headerSub}>Last 6 months</p>
+
+            <p style={s.headerSub}>
+              {timeRange === "1m" && "Last month"}
+              {timeRange === "3m" && "Last 3 months"}
+              {timeRange === "6m" && "Last 6 months"}
+              {timeRange === "1y" && "Last year"}
+              {timeRange === "all" && "All time"}
+            </p>
           </div>
-          <button onClick={fetchInsight} style={s.aiBtn} disabled={insightLoading}>
-            {insightLoading ? "Analyzing..." : "Get AI Report"}
-          </button>
+
+          <div style={s.headerActions}>
+
+            <div style={s.rangeSelector}>
+              {[
+                { label: "1M", value: "1m" },
+                { label: "3M", value: "3m" },
+                { label: "6M", value: "6m" },
+                { label: "1Y", value: "1y" },
+                { label: "All", value: "all" },
+              ].map(option => (
+                <button
+                  key={option.value}
+                  onClick={() => changeTimeRange(option.value)}
+                  style={{
+                    ...s.rangeButton,
+                    ...(timeRange === option.value ? s.rangeButtonActive : {}),
+                  }}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              onClick={fetchInsight}
+              style={s.aiBtn}
+              disabled={insightLoading}
+            >
+              {insightLoading ? "Analyzing..." : "Get AI Report"}
+            </button>
+
+          </div>
         </div>
 
         {/* AI Insight banner */}
@@ -280,7 +483,13 @@ export default function Dashboard() {
           <StatCard
             label="Total Distance"
             value={`${totalKm.toFixed(1)} km`}
-            sub="last 6 months"
+            sub={
+              timeRange === "1m" ? "last month" :
+              timeRange === "3m" ? "last 3 months" :
+              timeRange === "6m" ? "last 6 months" :
+              timeRange === "1y" ? "last year" :
+              "all time"
+            }
           />
 
           <StatCard
@@ -315,20 +524,33 @@ export default function Dashboard() {
             <p style={s.trendDescription}>
               Average weekly volume{" "}
               {trainingTrend.trend_pct >= 0 ? "increased" : "decreased"}{" "}
-              compared with the previous 4-week period.
+              compared with the previous {timeRange === "1m" ? "2" :
+                      timeRange === "3m" ? "6" :
+                      timeRange === "6m" ? "12" :
+                      timeRange === "1y" ? "26" : "4"}-week period.
             </p>
           </div>
 
           <div style={s.trendStats}>
           <div style={s.trendStat}>
-            <span style={s.trendStatLabel}>Recent 4 weeks</span>
+            <span style={s.trendStatLabel}>
+              Recent {timeRange === "1m" ? "2" :
+                      timeRange === "3m" ? "6" :
+                      timeRange === "6m" ? "12" :
+                      timeRange === "1y" ? "26" : "4"} weeks
+            </span>
             <strong style={s.trendStatValue}>
               {Number(trainingTrend.recent_avg_weekly_km).toFixed(1)} km/week
             </strong>
           </div>
 
           <div style={s.trendStat}>
-            <span style={s.trendStatLabel}>Previous 4 weeks</span>
+            <span style={s.trendStatLabel}>
+              Previous {timeRange === "1m" ? "2" :
+                        timeRange === "3m" ? "6" :
+                        timeRange === "6m" ? "12" :
+                        timeRange === "1y" ? "26" : "4"} weeks
+            </span>
             <strong style={s.trendStatValue}>
               {Number(trainingTrend.previous_avg_weekly_km).toFixed(1)} km/week
             </strong>
@@ -344,7 +566,7 @@ export default function Dashboard() {
             <div style={s.chartHeader}>
               <SectionTitle>Weekly Distance (km)</SectionTitle>
 
-              <div style={s.chartFilters}>
+             <div style={s.chartFilters}>
                 {[
                   { label: "All", value: "all" },
                   { label: "Running", value: "run" },
@@ -384,7 +606,7 @@ export default function Dashboard() {
 
                 <Tooltip
                   content={<CustomTooltip />}
-                  cursor={{ fill: "rgba(255,255,255,0.03)" }}
+                  cursor={{ stroke: ORANGE, strokeWidth: 1 }}
                 />
 
                 <Bar
@@ -421,23 +643,6 @@ export default function Dashboard() {
             </div>
           </div>
         </div>
-
-        {/* Pace trend */}
-        {paceData.length > 0 && (
-          <div style={s.chartCard}>
-            <SectionTitle>Run Pace Trend (min/km)</SectionTitle>
-            <ResponsiveContainer width="100%" height={180}>
-              <LineChart data={paceData} margin={{ top: 5, right: 10, left: -20, bottom: 5 }}>
-                <CartesianGrid stroke="#1a1a1a" strokeDasharray="3 3" />
-                <XAxis dataKey="date" tick={{ fill: "#555", fontSize: 11 }} axisLine={false} tickLine={false} />
-                <YAxis reversed tick={{ fill: "#555", fontSize: 11 }} axisLine={false} tickLine={false} />
-                <Tooltip content={<CustomTooltip />} cursor={{ stroke: ORANGE, strokeWidth: 1 }} />
-                <Line type="monotone" dataKey="pace" name="min/km" stroke={ORANGE}
-                  strokeWidth={2} dot={{ fill: ORANGE, r: 3 }} activeDot={{ r: 5 }} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        )}
 
         {/* Recent activities table */}
         <div style={s.chartCard}>
@@ -814,5 +1019,35 @@ const s = {
     background: "rgba(252,76,2,0.1)",
     border: `1px solid ${ORANGE}`,
     color: ORANGE,
+  },
+  headerActions: {
+  display: "flex",
+  alignItems: "center",
+  gap: 12,
+},
+
+rangeSelector: {
+  display: "flex",
+  gap: 4,
+  background: "#141414",
+  border: "1px solid rgba(255,255,255,0.06)",
+  borderRadius: 8,
+  padding: 4,
+  },
+
+  rangeButton: {
+    background: "transparent",
+    border: "none",
+    color: "#555",
+    borderRadius: 5,
+    padding: "7px 11px",
+    fontSize: 11,
+    fontWeight: 600,
+    cursor: "pointer",
+  },
+
+  rangeButtonActive: {
+    background: ORANGE,
+    color: "#fff",
   },
 };

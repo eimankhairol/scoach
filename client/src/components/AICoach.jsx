@@ -1,252 +1,1306 @@
 // src/components/AICoach.jsx
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { getCoachInsight } from "../utils/api";
 
 const ORANGE = "#fc4c02";
+const STORAGE_KEY = "scoach_ai_coach_v2";
 
 const GOALS = [
-  { id: "5k",      label: "5K",             emoji: "🏁" },
-  { id: "10k",     label: "10K",            emoji: "🎯" },
-  { id: "half",    label: "Half Marathon",  emoji: "🏃" },
-  { id: "full",    label: "Full Marathon",  emoji: "💪" },
-  { id: "fitness", label: "Just Stay Fit",  emoji: "✨" },
-];
-const DAYS = [2, 3, 4, 5, 6];
-const EXPERIENCE = [
-  { id: "beginner", label: "beginner",      sub: "no 5k time yet",   emoji: "🌱" },
-  { id: "under25",  label: "under 25 min",  sub: "still building",   emoji: "🚶" },
-  { id: "2025",     label: "20–25 min",     sub: "getting solid",    emoji: "🏃" },
-  { id: "1520",     label: "15–20 min",     sub: "pretty quick",     emoji: "⚡" },
-  { id: "under15",  label: "under 15 min",  sub: "speedy",           emoji: "🔥" },
-];
-const DURATION = [
-  { id: "fresh",    label: "just started",  sub: "< 3 months",   emoji: "🌱" },
-  { id: "some",     label: "a little while",sub: "3–12 months",  emoji: "📅" },
-  { id: "year",     label: "over a year",   sub: "1–3 years",    emoji: "🗓️" },
-  { id: "veteran",  label: "long time",     sub: "3+ years",     emoji: "🏅" },
+  { id: "5k", label: "5K", emoji: "🏁" },
+  { id: "10k", label: "10K", emoji: "🎯" },
+  { id: "half", label: "Half Marathon", emoji: "🏃" },
+  { id: "full", label: "Full Marathon", emoji: "💪" },
+  { id: "fitness", label: "Stay Fit", emoji: "✨" },
 ];
 
-const steps = ["goal", "days", "experience", "duration"];
+const DAYS = [2, 3, 4, 5, 6];
+
+const EXPERIENCE = [
+  { id: "beginner", label: "Beginner" },
+  { id: "under25", label: "Under 25 min" },
+  { id: "2025", label: "20–25 min" },
+  { id: "1520", label: "15–20 min" },
+  { id: "under15", label: "Under 15 min" },
+];
+
+const DURATION = [
+  { id: "fresh", label: "< 3 months" },
+  { id: "some", label: "3–12 months" },
+  { id: "year", label: "1–3 years" },
+  { id: "veteran", label: "3+ years" },
+];
+
+const DEFAULT_PROFILE = {
+  goal: "fitness",
+  days: 3,
+  experience: "2025",
+  duration: "some",
+};
 
 export default function AICoach({ activities }) {
-  const [step, setStep] = useState(0);
-  const [answers, setAnswers] = useState({ goal: null, days: null, experience: null, duration: null });
-  const [loading, setLoading] = useState(false);
+  const [profile, setProfile] = useState(DEFAULT_PROFILE);
   const [insight, setInsight] = useState(null);
+  const [generatedAt, setGeneratedAt] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [editingProfile, setEditingProfile] = useState(false);
   const [error, setError] = useState(null);
+  const [extraContext, setExtraContext] = useState({});
+  const [refining, setRefining] = useState(false);
 
-  const current = steps[step];
-  const canNext = answers[current] !== null;
+  // Load saved AI result + profile.
+  // This means navigating away and coming back DOES NOT call Claude again.
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
 
-  function select(key, val) { setAnswers(a => ({ ...a, [key]: val })); }
-  function back() { setStep(s => s - 1); }
+      if (saved) {
+        const parsed = JSON.parse(saved);
 
-  async function next() {
-    if (step < steps.length - 1) { setStep(s => s + 1); return; }
+        if (parsed.profile) {
+          setProfile(parsed.profile);
+        }
+
+        if (parsed.insight) {
+          setInsight(parsed.insight);
+        }
+
+        if (parsed.generatedAt) {
+          setGeneratedAt(parsed.generatedAt);
+        }
+      }
+    } catch (err) {
+      console.error("Failed to load saved AI coach data:", err);
+    }
+  }, []);
+
+  function updateProfile(key, value) {
+    setProfile((prev) => ({
+      ...prev,
+      [key]: value,
+    }));
+  }
+
+  async function generateInsight() {
+    if (!activities || activities.length === 0) {
+      setError("No training data available yet.");
+      return;
+    }
+
     setLoading(true);
     setError(null);
+
     try {
-      const res = await getCoachInsight(activities, answers);
-      setInsight(res.data.insight);
-    } catch {
-      setError("couldn't reach the coach — check your API key 😬");
+      const recentActivities = activities.slice(0, 10);
+
+      const res = await getCoachInsight(recentActivities, profile);
+      const newInsight = res.data.insight;
+      const timestamp = new Date().toISOString();
+
+      setInsight(newInsight);
+      setGeneratedAt(timestamp);
+
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          insight: newInsight,
+          profile,
+          generatedAt: timestamp,
+        })
+      );
+    } catch (err) {
+      console.error(err);
+      setError("Couldn't reach your AI coach. Check your connection/API key.");
     } finally {
       setLoading(false);
     }
   }
 
-  function reset() {
-    setStep(0);
-    setAnswers({ goal: null, days: null, experience: null, duration: null });
-    setInsight(null);
-    setError(null);
+  function clearCoach() {
+  localStorage.removeItem(STORAGE_KEY);
+  localStorage.removeItem("scoach_ai_coach");
+
+  setInsight(null);
+  setGeneratedAt(null);
+  setExtraContext({});
+  setError(null);
+  setEditingProfile(false);
+  setProfile(DEFAULT_PROFILE);
+}
+
+  async function refinePlan() {
+  if (Object.keys(extraContext).length === 0) return;
+
+  setRefining(true);
+  setError(null);
+
+  try {
+    const recentActivities = (activities || []).slice(0, 10);
+
+    const refinedProfile = {
+      ...profile,
+      extraContext,
+    };
+
+    const res = await getCoachInsight(
+      recentActivities,
+      refinedProfile
+    );
+
+    const newInsight = res.data.insight;
+
+    setInsight(newInsight);
+
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        insight: newInsight,
+        profile: refinedProfile,
+        generatedAt: new Date().toISOString(),
+      })
+    );
+  } catch (err) {
+    console.error("Refine error:", err);
+    setError("Couldn't refine your plan. Try again.");
+  } finally {
+    setRefining(false);
+  }
+}
+  function saveProfile() {
+    // Save the profile without regenerating AI.
+    // This intentionally DOES NOT cost a Claude call.
+    const saved = localStorage.getItem(STORAGE_KEY);
+
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            ...parsed,
+            profile,
+          })
+        );
+      } catch {
+        // Ignore malformed cache.
+      }
+    }
+
+    setEditingProfile(false);
   }
 
-  if (loading) return (
-    <div style={s.centered}>
-      <div style={s.spinner} />
-      <p style={s.loadingText}>your ai coach is cooking... 🤔</p>
-    </div>
+  const goal = GOALS.find((g) => g.id === profile.goal);
+  const experience = EXPERIENCE.find(
+    (e) => e.id === profile.experience
   );
-
-  if (insight) return (
-    <div style={s.insightWrap}>
-      <div style={s.insightHeader}>
-        <span style={{ fontSize: 40 }}>🤖</span>
-        <div>
-          <h2 style={s.insightTitle}>your coaching report</h2>
-          <p style={s.insightSub}>based on your profile + strava data</p>
-        </div>
-      </div>
-      <div style={s.insightBody}>
-        {insight.split("\n\n").filter(Boolean).map((para, i) => (
-          <p key={i} style={s.insightPara}>{para}</p>
-        ))}
-      </div>
-      {error && <p style={{ color: ORANGE, fontSize: 13 }}>{error}</p>}
-      <div style={s.insightFooter}>
-        <button onClick={reset} style={s.backBtn}>← redo my profile</button>
-        <button onClick={next} style={s.nextBtn}>🔄 regenerate</button>
-      </div>
-    </div>
-  );
+  const duration = DURATION.find((d) => d.id === profile.duration);
 
   return (
-    <div style={s.root}>
-      {/* Progress */}
-      <div style={s.progressWrap}>
-        {steps.map((_, i) => (
-          <div key={i} style={{ ...s.dot, ...(i <= step ? s.dotActive : {}) }} />
-        ))}
-        <span style={s.progressText}>step {step + 1} of {steps.length}</span>
-      </div>
+    <div style={s.page}>
+      {/* HEADER */}
+      <div style={s.header}>
+  <div>
+    <h1 style={s.pageTitle}>AI COACH</h1>
 
-      <div style={s.stepWrap}>
-        {/* GOAL */}
-        {current === "goal" && <>
-          <p style={s.stepLabel}>what are you training for?</p>
-          <div style={s.grid3}>
-            {GOALS.map(g => (
-              <OptionBtn key={g.id} active={answers.goal === g.id} onClick={() => select("goal", g.id)}
-                emoji={g.emoji} label={g.label} />
-            ))}
-          </div>
-        </>}
+    <p style={s.pageSubtitle}>
+      Your personal running coach, powered by your training data.
+    </p>
+  </div>
 
-        {/* DAYS */}
-        {current === "days" && <>
-          <p style={s.stepLabel}>how many days a week can you train?</p>
-          <div style={s.grid5}>
-            {DAYS.map(d => (
-              <OptionBtn key={d} active={answers.days === d} onClick={() => select("days", d)}
-                emoji={String(d)} label="days" />
-            ))}
-          </div>
-        </>}
+  <div style={s.headerActions}>
 
-        {/* EXPERIENCE */}
-        {current === "experience" && <>
-          <p style={s.stepLabel}>what's your 5k time?</p>
-          <div style={s.grid3}>
-            {EXPERIENCE.map(e => (
-              <OptionBtn key={e.id} active={answers.experience === e.id} onClick={() => select("experience", e.id)}
-                emoji={e.emoji} label={e.label} sub={e.sub} />
-            ))}
-          </div>
-        </>}
+    {!insight && (
+      <button
+        onClick={generateInsight}
+        disabled={loading}
+        style={s.primaryButton}
+      >
+        {loading
+          ? "ANALYSING..."
+          : "✦ ANALYSE MY PERFORMANCE"}
+      </button>
+    )}
 
-        {/* DURATION */}
-        {current === "duration" && <>
-          <p style={s.stepLabel}>how long have you been running?</p>
-          <div style={s.grid2}>
-            {DURATION.map(d => (
-              <OptionBtn key={d.id} active={answers.duration === d.id} onClick={() => select("duration", d.id)}
-                emoji={d.emoji} label={d.label} sub={d.sub} />
-            ))}
-          </div>
-        </>}
-      </div>
-
-      {error && <p style={{ color: ORANGE, fontSize: 13 }}>{error}</p>}
-
-      <div style={s.navRow}>
-        {step > 0 && <button onClick={back} style={s.backBtn}>← back</button>}
-        <button onClick={next} disabled={!canNext}
-          style={{ ...s.nextBtn, ...(!canNext ? s.disabledBtn : {}) }}>
-          {step === steps.length - 1 ? "get my coaching plan 🚀" : "next →"}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function OptionBtn({ active, onClick, emoji, label, sub }) {
-  return (
-    <button onClick={onClick} style={{ ...s.optBtn, ...(active ? s.optBtnActive : {}) }}>
-      <span style={s.optEmoji}>{emoji}</span>
-      <span style={s.optLabel}>{label}</span>
-      {sub && <span style={s.optSub}>{sub}</span>}
+    <button
+      onClick={clearCoach}
+      style={s.clearButton}
+    >
+      ↻ CLEAR COACH
     </button>
+
+  </div>
+</div>
+
+      {/* COACH'S TAKE */}
+      <section style={s.section}>
+        <div style={s.sectionHeader}>
+          <div>
+            <p style={s.eyebrow}>01 — COACH'S TAKE</p>
+            <h2 style={s.sectionTitle}>YOUR CURRENT FORM</h2>
+          </div>
+
+          {insight && (
+            <div style={s.savedBadge}>
+              ✓ SAVED
+            </div>
+          )}
+        </div>
+
+        {insight && !loading && (
+        <div style={s.coachingReport}>
+
+          {/* SUMMARY */}
+          <div style={s.reportSummary}>
+            <div style={s.aiIcon}>✦</div>
+
+            <div>
+              <p style={s.reportEyebrow}>YOUR COACH'S TAKE</p>
+
+              <h2 style={s.reportHeadline}>
+                {insight.summary?.headline}
+              </h2>
+
+              <p style={s.reportDescription}>
+                {insight.summary?.description}
+              </p>
+            </div>
+          </div>
+
+          {/* STATS */}
+          {insight.stats?.length > 0 && (
+            <div style={s.statsGrid}>
+              {insight.stats.map((stat, index) => (
+                <div key={index} style={s.statCard}>
+                  <span style={s.statValue}>
+                    {stat.value}
+                  </span>
+
+                  <span style={s.statLabel}>
+                    {stat.label}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* STRENGTHS + CONCERNS */}
+          <div style={s.twoColumn}>
+
+            <div style={s.infoCard}>
+              <p style={s.cardEyebrow}>WHAT'S GOING WELL</p>
+
+              {insight.strengths?.map((item, index) => (
+                <div key={index} style={s.strengthItem}>
+                  <span style={s.check}>✓</span>
+                  {item}
+                </div>
+              ))}
+            </div>
+
+            <div style={s.infoCard}>
+              <p style={s.cardEyebrow}>WATCH OUT FOR</p>
+
+              {insight.concerns?.map((item, index) => (
+                <div key={index} style={s.concernItem}>
+                  <span style={s.warning}>!</span>
+                  {item}
+                </div>
+              ))}
+            </div>
+
+          </div>
+
+          {/* WEEKLY PLAN */}
+          <div style={s.planSection}>
+            <p style={s.cardEyebrow}>THIS WEEK</p>
+
+            {insight.weeklyPlan?.map((run, index) => (
+              <div
+                key={index}
+                style={{
+                  ...s.runCard,
+                  borderLeft:
+                    run.type === "easy"
+                      ? "4px solid #2ecc71"
+                      : run.type === "tempo"
+                      ? `4px solid ${ORANGE}`
+                      : "4px solid #3498db",
+                }}
+              >
+                <div style={s.runHeader}>
+                  <div>
+                    <span style={s.runNumber}>
+                      RUN {index + 1}
+                    </span>
+
+                    <h3 style={s.runTitle}>
+                      {run.title}
+                    </h3>
+                  </div>
+
+                  <strong style={s.runDistance}>
+                    {run.distance}
+                  </strong>
+                </div>
+
+                <p style={s.runDescription}>
+                  {run.description}
+                </p>
+
+                <div style={s.runTarget}>
+                  {run.target}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* FOCUS */}
+          {insight.focus && (
+            <div style={s.focusCard}>
+              <div style={s.focusIcon}>⚡</div>
+
+              <div>
+                <p style={s.cardEyebrow}>
+                  ONE THING TO FOCUS ON
+                </p>
+
+                <h3 style={s.focusTitle}>
+                  {insight.focus.title}
+                </h3>
+
+                <p style={s.focusDescription}>
+                  {insight.focus.description}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {insight.followUp && (
+  <div style={s.followUpCard}>
+
+    <p style={s.cardEyebrow}>
+      MAKE YOUR COACHING MORE PERSONAL
+    </p>
+
+    <h3 style={s.followUpTitle}>
+      Tell Scoach a little more about you.
+    </h3>
+
+    <p style={s.followUpMessage}>
+      {insight.followUp.message}
+    </p>
+
+    {/* QUESTIONS */}
+    {insight.followUp.questions?.map((question) => (
+      <div key={question.id} style={s.questionBlock}>
+
+        <p style={s.questionLabel}>
+          {question.label}
+        </p>
+
+        <div style={s.optionGrid}>
+          {question.options?.map((option) => {
+            const selected =
+              extraContext[question.id] === option;
+
+            return (
+              <button
+                key={option}
+                onClick={() =>
+                  setExtraContext((prev) => ({
+                    ...prev,
+                    [question.id]: option,
+                  }))
+                }
+                style={{
+                  ...s.optionButton,
+                  ...(selected
+                    ? s.optionButtonSelected
+                    : {}),
+                }}
+              >
+                {option}
+              </button>
+            );
+          })}
+        </div>
+
+      </div>
+    ))}
+
+    {/* REFINE BUTTON — PUT IT HERE */}
+    <button
+      onClick={refinePlan}
+      disabled={
+        Object.keys(extraContext).length === 0 ||
+        refining
+      }
+      style={{
+        ...s.refineButton,
+        ...(Object.keys(extraContext).length === 0
+          ? s.refineButtonDisabled
+          : {}),
+      }}
+    >
+      {refining
+        ? "REFINING YOUR PLAN..."
+        : "REFINE MY PLAN →"}
+    </button>
+
+  </div>
+)}
+</div> )}{/* closes followUpCard */}
+
+        {loading && (
+          <div style={s.loadingCard}>
+            <div style={s.spinner} />
+
+            <h3 style={s.loadingTitle}>
+              YOUR AI COACH IS ANALYSING...
+            </h3>
+
+            <p style={s.loadingText}>
+              Looking at your training volume, pace and recent activity.
+            </p>
+          </div>
+        )}
+
+
+
+        {generatedAt && insight && (
+          <div style={s.analysisMeta}>
+            <span>
+              Last analysed{" "}
+              {new Date(generatedAt).toLocaleDateString()}
+            </span>
+
+            <button
+              onClick={generateInsight}
+              disabled={loading}
+              style={s.regenerateButton}
+            >
+              ↻ REGENERATE
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* TRAINING PROFILE */}
+      <section style={s.section}>
+        <div style={s.sectionHeader}>
+          <div>
+            <p style={s.eyebrow}>02 — ATHLETE PROFILE</p>
+            <h2 style={s.sectionTitle}>YOUR TRAINING GOALS</h2>
+          </div>
+
+          <button
+            onClick={() => setEditingProfile(!editingProfile)}
+            style={s.editButton}
+          >
+            {editingProfile ? "CANCEL" : "EDIT"}
+          </button>
+        </div>
+
+        {!editingProfile ? (
+          <div style={s.profileGrid}>
+            <ProfileCard
+              label="GOAL"
+              value={`${goal?.emoji || ""} ${goal?.label || "—"}`}
+            />
+
+            <ProfileCard
+              label="TRAINING DAYS"
+              value={`${profile.days} days / week`}
+            />
+
+            <ProfileCard
+              label="5K EXPERIENCE"
+              value={experience?.label || "—"}
+            />
+
+            <ProfileCard
+              label="RUNNING HISTORY"
+              value={duration?.label || "—"}
+            />
+          </div>
+        ) : (
+          <div style={s.editCard}>
+            <div style={s.field}>
+              <label style={s.fieldLabel}>TRAINING GOAL</label>
+
+              <select
+                value={profile.goal}
+                onChange={(e) =>
+                  updateProfile("goal", e.target.value)
+                }
+                style={s.select}
+              >
+                {GOALS.map((goal) => (
+                  <option key={goal.id} value={goal.id}>
+                    {goal.emoji} {goal.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div style={s.field}>
+              <label style={s.fieldLabel}>TRAINING DAYS</label>
+
+              <select
+                value={profile.days}
+                onChange={(e) =>
+                  updateProfile("days", Number(e.target.value))
+                }
+                style={s.select}
+              >
+                {DAYS.map((day) => (
+                  <option key={day} value={day}>
+                    {day} days / week
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div style={s.field}>
+              <label style={s.fieldLabel}>5K EXPERIENCE</label>
+
+              <select
+                value={profile.experience}
+                onChange={(e) =>
+                  updateProfile("experience", e.target.value)
+                }
+                style={s.select}
+              >
+                {EXPERIENCE.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div style={s.field}>
+              <label style={s.fieldLabel}>RUNNING HISTORY</label>
+
+              <select
+                value={profile.duration}
+                onChange={(e) =>
+                  updateProfile("duration", e.target.value)
+                }
+                style={s.select}
+              >
+                {DURATION.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div style={s.editActions}>
+              <button
+                onClick={saveProfile}
+                style={s.primaryButton}
+              >
+                SAVE PROFILE
+              </button>
+
+              <button
+                onClick={() => setEditingProfile(false)}
+                style={s.backButton}
+              >
+                CANCEL
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* ASK YOUR COACH */}
+      <section style={s.section}>
+        <div style={s.sectionHeader}>
+          <div>
+            <p style={s.eyebrow}>03 — COACHING PROMPTS</p>
+            <h2 style={s.sectionTitle}>WHAT SHOULD YOU ASK?</h2>
+          </div>
+        </div>
+
+        <div style={s.promptGrid}>
+          <PromptCard text="Am I improving?" />
+          <PromptCard text="Am I training too much?" />
+          <PromptCard text="How should I train this week?" />
+          <PromptCard text="What should I improve?" />
+        </div>
+
+        <p style={s.promptNote}>
+          More interactive coaching can be added here later. For now,
+          your saved performance analysis gives you a consistent
+          coaching baseline without repeatedly using AI credits.
+        </p>
+      </section>
+
+      {/* ERROR */}
+      {error && (
+        <div style={s.error}>
+          {error}
+        </div>
+      )}
+
+    
+    </div>
   );
 }
+
+function ProfileCard({ label, value }) {
+  return (
+    <div style={s.profileCard}>
+      <span style={s.profileLabel}>{label}</span>
+      <span style={s.profileValue}>{value}</span>
+    </div>
+  );
+}
+
+function PromptCard({ text }) {
+  return (
+    <div style={s.promptCard}>
+      <span>{text}</span>
+      <span style={s.promptArrow}>→</span>
+    </div>
+  );
+}
+
 
 const s = {
-  root: {
-    display: "flex", flexDirection: "column",
-    alignItems: "center", gap: 28,
-    padding: "32px 0",
+  page: {
+    width: "100%",
+    maxWidth: 1100,
+    margin: "0 auto",
+    padding: "30px 20px 60px",
     fontFamily: "'DM Sans', sans-serif",
+    color: "#f0f0f0",
+    boxSizing: "border-box",
   },
-  centered: {
-    display: "flex", flexDirection: "column",
-    alignItems: "center", justifyContent: "center",
-    padding: "60px 0", gap: 16,
-    fontFamily: "'DM Sans', sans-serif",
+
+  header: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "flex-end",
+    gap: 20,
+    marginBottom: 42,
   },
+
+  pageTitle: {
+    fontFamily: "'Bebas Neue', sans-serif",
+    fontSize: 44,
+    letterSpacing: 1,
+    margin: 0,
+  },
+
+  pageSubtitle: {
+    color: "#555",
+    fontSize: 13,
+    marginTop: 5,
+  },
+
+  section: {
+    marginBottom: 42,
+  },
+
+  sectionHeader: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "flex-end",
+    marginBottom: 16,
+  },
+
+  eyebrow: {
+    color: "#555",
+    fontSize: 11,
+    fontWeight: 700,
+    letterSpacing: 1,
+    margin: 0,
+  },
+
+  sectionTitle: {
+    fontFamily: "'Bebas Neue', sans-serif",
+    fontSize: 27,
+    letterSpacing: 1,
+    margin: "4px 0 0",
+    color: "#d0d0d0",
+  },
+
+  primaryButton: {
+    background: ORANGE,
+    border: "none",
+    color: "#fff",
+    borderRadius: 8,
+    padding: "12px 20px",
+    fontSize: 12,
+    fontWeight: 800,
+    letterSpacing: 0.3,
+    cursor: "pointer",
+    boxShadow: "0 4px 16px rgba(252,76,2,0.25)",
+  },
+
+  emptyCard: {
+    background: "#111",
+    border: "1px solid rgba(255,255,255,0.08)",
+    borderRadius: 14,
+    padding: "42px 30px",
+    textAlign: "center",
+  },
+
+  emptyIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: "50%",
+    background: "rgba(252,76,2,0.1)",
+    color: ORANGE,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    margin: "0 auto 18px",
+    fontSize: 24,
+  },
+
+  emptyTitle: {
+    fontSize: 18,
+    margin: "0 0 8px",
+  },
+
+  emptyText: {
+    color: "#666",
+    fontSize: 13,
+    lineHeight: 1.7,
+    maxWidth: 500,
+    margin: "0 auto 22px",
+  },
+
+  loadingCard: {
+    background: "#111",
+    border: "1px solid rgba(255,255,255,0.08)",
+    borderRadius: 14,
+    padding: "50px 30px",
+    textAlign: "center",
+  },
+
   spinner: {
-    width: 32, height: 32,
+    width: 30,
+    height: 30,
     border: "3px solid rgba(252,76,2,0.2)",
     borderTop: `3px solid ${ORANGE}`,
     borderRadius: "50%",
+    margin: "0 auto 18px",
     animation: "spin 0.8s linear infinite",
   },
-  loadingText: { color: "#555", fontSize: 14, fontWeight: 500 },
-  progressWrap: { display: "flex", alignItems: "center", gap: 8 },
-  dot: { width: 8, height: 8, borderRadius: "50%", background: "#222", transition: "background 0.3s" },
-  dotActive: { background: ORANGE },
-  progressText: { fontSize: 12, color: "#444", marginLeft: 6, fontWeight: 500 },
-  stepWrap: { width: "100%", maxWidth: 520, display: "flex", flexDirection: "column", alignItems: "center", gap: 20 },
-  stepLabel: {
+
+  loadingTitle: {
     fontFamily: "'Bebas Neue', sans-serif",
-    fontSize: 28, letterSpacing: 1,
-    color: "#f0f0f0", textAlign: "center",
+    fontSize: 22,
+    letterSpacing: 1,
+    margin: 0,
   },
-  grid3: { display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10, width: "100%" },
-  grid5: { display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 10, width: "100%" },
-  grid2: { display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 10, width: "100%" },
-  optBtn: {
-    background: "#111", border: "1px solid rgba(255,255,255,0.08)",
-    borderRadius: 12, padding: "16px 10px",
-    display: "flex", flexDirection: "column", alignItems: "center", gap: 5,
-    cursor: "pointer", transition: "border-color 0.15s, background 0.15s",
-    fontFamily: "'DM Sans', sans-serif",
+
+  loadingText: {
+    color: "#555",
+    fontSize: 12,
+    marginTop: 7,
   },
-  optBtnActive: { border: `2px solid ${ORANGE}`, background: "rgba(252,76,2,0.08)" },
-  optEmoji: { fontSize: 26 },
-  optLabel: { fontSize: 12, fontWeight: 600, color: "#f0f0f0" },
-  optSub: { fontSize: 10, color: "#555" },
-  navRow: { display: "flex", gap: 12, alignItems: "center" },
-  backBtn: {
-    background: "transparent", border: "1px solid rgba(255,255,255,0.1)",
-    color: "#555", borderRadius: 8, padding: "11px 20px",
-    fontSize: 13, fontWeight: 600, cursor: "pointer",
-    fontFamily: "'DM Sans', sans-serif",
+
+  insightCard: {
+    background: "#111",
+    border: "1px solid rgba(252,76,2,0.25)",
+    borderRadius: 14,
+    padding: "24px",
+    display: "flex",
+    gap: 18,
   },
-  nextBtn: {
-    background: ORANGE, border: "none", color: "#fff",
-    borderRadius: 8, padding: "12px 24px",
-    fontSize: 14, fontWeight: 700, cursor: "pointer",
-    fontFamily: "'DM Sans', sans-serif",
-    boxShadow: "0 4px 16px rgba(252,76,2,0.3)",
-    transition: "opacity 0.2s",
+
+  aiIcon: {
+    flexShrink: 0,
+    width: 38,
+    height: 38,
+    borderRadius: "50%",
+    background: "rgba(252,76,2,0.1)",
+    color: ORANGE,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    fontSize: 18,
   },
-  disabledBtn: { opacity: 0.3, cursor: "not-allowed", boxShadow: "none" },
-  insightWrap: {
-    display: "flex", flexDirection: "column", gap: 20,
-    padding: "24px 0", fontFamily: "'DM Sans', sans-serif",
-    maxWidth: 560,
+
+  insightContent: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 14,
+    minWidth: 0,
   },
-  insightHeader: { display: "flex", alignItems: "center", gap: 14 },
-  insightTitle: {
-    fontFamily: "'Bebas Neue', sans-serif",
-    fontSize: 28, letterSpacing: 1, color: "#f0f0f0",
+
+  insightParagraph: {
+    color: "#aaa",
+    fontSize: 14,
+    lineHeight: 1.8,
+    margin: 0,
+    whiteSpace: "pre-wrap",
   },
-  insightSub: { fontSize: 12, color: "#444", fontWeight: 500, marginTop: 2 },
-  insightBody: {
-    background: "#111", border: "1px solid rgba(255,255,255,0.08)",
-    borderRadius: 14, padding: "20px",
-    display: "flex", flexDirection: "column", gap: 14,
+
+  savedBadge: {
+    color: "#666",
+    fontSize: 10,
+    fontWeight: 800,
+    letterSpacing: 1,
   },
-  insightPara: { fontSize: 13, color: "#888", lineHeight: 1.8, fontWeight: 500 },
-  insightFooter: { display: "flex", gap: 10 },
+
+  analysisMeta: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginTop: 10,
+    color: "#444",
+    fontSize: 11,
+  },
+
+  regenerateButton: {
+    background: "transparent",
+    border: "none",
+    color: "#666",
+    fontSize: 11,
+    fontWeight: 700,
+    cursor: "pointer",
+  },
+
+  profileGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(4, 1fr)",
+    gap: 10,
+  },
+
+  profileCard: {
+    background: "#111",
+    border: "1px solid rgba(255,255,255,0.07)",
+    borderRadius: 12,
+    padding: "17px",
+    display: "flex",
+    flexDirection: "column",
+    gap: 8,
+  },
+
+  profileLabel: {
+    color: "#444",
+    fontSize: 9,
+    fontWeight: 800,
+    letterSpacing: 1,
+  },
+
+  profileValue: {
+    color: "#bbb",
+    fontSize: 13,
+    fontWeight: 600,
+  },
+
+  editButton: {
+    background: "transparent",
+    border: "1px solid rgba(255,255,255,0.1)",
+    color: "#666",
+    borderRadius: 7,
+    padding: "7px 13px",
+    fontSize: 10,
+    fontWeight: 800,
+    cursor: "pointer",
+  },
+
+  editCard: {
+    background: "#111",
+    border: "1px solid rgba(255,255,255,0.07)",
+    borderRadius: 14,
+    padding: 22,
+    display: "grid",
+    gridTemplateColumns: "repeat(2, 1fr)",
+    gap: 18,
+  },
+
+  field: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 7,
+  },
+
+  fieldLabel: {
+    color: "#555",
+    fontSize: 9,
+    fontWeight: 800,
+    letterSpacing: 1,
+  },
+
+  select: {
+    background: "#181818",
+    border: "1px solid rgba(255,255,255,0.1)",
+    color: "#ccc",
+    borderRadius: 7,
+    padding: "10px",
+    fontSize: 12,
+    outline: "none",
+  },
+
+  editActions: {
+    gridColumn: "1 / -1",
+    display: "flex",
+    gap: 10,
+    marginTop: 3,
+  },
+
+  backButton: {
+    background: "transparent",
+    border: "1px solid rgba(255,255,255,0.1)",
+    color: "#666",
+    borderRadius: 8,
+    padding: "11px 18px",
+    fontSize: 11,
+    fontWeight: 700,
+    cursor: "pointer",
+  },
+
+  promptGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(2, 1fr)",
+    gap: 10,
+  },
+
+  promptCard: {
+    background: "#111",
+    border: "1px solid rgba(255,255,255,0.07)",
+    borderRadius: 10,
+    padding: "15px 17px",
+    color: "#888",
+    fontSize: 12,
+    fontWeight: 600,
+    display: "flex",
+    justifyContent: "space-between",
+  },
+
+  promptArrow: {
+    color: ORANGE,
+  },
+
+  promptNote: {
+    color: "#3f3f3f",
+    fontSize: 10,
+    marginTop: 12,
+    lineHeight: 1.6,
+  },
+
+  error: {
+    background: "rgba(252,76,2,0.08)",
+    border: "1px solid rgba(252,76,2,0.2)",
+    color: ORANGE,
+    borderRadius: 8,
+    padding: "12px 15px",
+    fontSize: 12,
+  },
+
+  cacheFooter: {
+    textAlign: "center",
+    marginTop: 20,
+  },
+
+  headerActions: {
+  display: "flex",
+  alignItems: "center",
+  gap: 10,
+},
+
+clearButton: {
+  background: "transparent",
+  border: "1px solid rgba(255,255,255,0.1)",
+  color: "#555",
+  borderRadius: 7,
+  padding: "10px 13px",
+  fontSize: 10,
+  fontWeight: 800,
+  letterSpacing: 0.5,
+  cursor: "pointer",
+},
+
+  coachingReport: {
+  display: "flex",
+  flexDirection: "column",
+  gap: 18,
+},
+
+reportSummary: {
+  background: "#111",
+  border: "1px solid rgba(255,255,255,0.08)",
+  borderRadius: 14,
+  padding: 24,
+  display: "flex",
+  gap: 18,
+},
+
+reportEyebrow: {
+  color: ORANGE,
+  fontSize: 10,
+  fontWeight: 800,
+  letterSpacing: 1,
+  margin: "0 0 7px",
+},
+
+reportHeadline: {
+  fontFamily: "'Bebas Neue', sans-serif",
+  fontSize: 28,
+  letterSpacing: 0.7,
+  margin: "0 0 8px",
+  color: "#eee",
+},
+
+reportDescription: {
+  color: "#999",
+  fontSize: 13,
+  lineHeight: 1.7,
+  margin: 0,
+},
+
+statsGrid: {
+  display: "grid",
+  gridTemplateColumns: "repeat(3, 1fr)",
+  gap: 10,
+},
+
+statCard: {
+  background: "#111",
+  border: "1px solid rgba(255,255,255,0.07)",
+  borderRadius: 10,
+  padding: "16px 18px",
+  display: "flex",
+  flexDirection: "column",
+  gap: 5,
+},
+
+statValue: {
+  color: ORANGE,
+  fontSize: 20,
+  fontWeight: 800,
+},
+
+statLabel: {
+  color: "#555",
+  fontSize: 10,
+  fontWeight: 700,
+  textTransform: "uppercase",
+  letterSpacing: 0.5,
+},
+
+twoColumn: {
+  display: "grid",
+  gridTemplateColumns: "repeat(2, 1fr)",
+  gap: 12,
+},
+
+infoCard: {
+  background: "#111",
+  border: "1px solid rgba(255,255,255,0.07)",
+  borderRadius: 12,
+  padding: 20,
+},
+
+cardEyebrow: {
+  color: "#555",
+  fontSize: 10,
+  fontWeight: 800,
+  letterSpacing: 1,
+  margin: "0 0 14px",
+},
+
+strengthItem: {
+  color: "#aaa",
+  fontSize: 12,
+  lineHeight: 1.6,
+  marginBottom: 10,
+  display: "flex",
+  gap: 9,
+},
+
+concernItem: {
+  color: "#aaa",
+  fontSize: 12,
+  lineHeight: 1.6,
+  marginBottom: 10,
+  display: "flex",
+  gap: 9,
+},
+
+check: {
+  color: "#2ecc71",
+  fontWeight: 800,
+},
+
+warning: {
+  color: ORANGE,
+  fontWeight: 800,
+},
+
+planSection: {
+  display: "flex",
+  flexDirection: "column",
+  gap: 10,
+},
+
+runCard: {
+  background: "#111",
+  border: "1px solid rgba(255,255,255,0.07)",
+  borderRadius: 10,
+  padding: "18px 20px",
+},
+
+runHeader: {
+  display: "flex",
+  justifyContent: "space-between",
+  alignItems: "center",
+},
+
+runNumber: {
+  color: "#555",
+  fontSize: 9,
+  fontWeight: 800,
+  letterSpacing: 1,
+},
+
+runTitle: {
+  color: "#ddd",
+  fontSize: 16,
+  margin: "3px 0 0",
+},
+
+runDistance: {
+  color: ORANGE,
+  fontSize: 16,
+},
+
+runDescription: {
+  color: "#888",
+  fontSize: 12,
+  lineHeight: 1.6,
+  margin: "12px 0 10px",
+},
+
+runTarget: {
+  display: "inline-block",
+  background: "rgba(255,255,255,0.04)",
+  borderRadius: 6,
+  padding: "6px 9px",
+  color: "#666",
+  fontSize: 10,
+},
+
+focusCard: {
+  background: "rgba(252,76,2,0.06)",
+  border: "1px solid rgba(252,76,2,0.25)",
+  borderRadius: 12,
+  padding: 20,
+  display: "flex",
+  gap: 15,
+},
+
+focusIcon: {
+  fontSize: 22,
+},
+
+focusTitle: {
+  color: ORANGE,
+  fontSize: 18,
+  margin: "0 0 6px",
+},
+
+focusDescription: {
+  color: "#999",
+  fontSize: 12,
+  lineHeight: 1.7,
+  margin: 0,
+},
+
+followUpCard: {
+  background: "#111",
+  border: "1px solid rgba(255,255,255,0.08)",
+  borderRadius: 14,
+  padding: 22,
+},
+
+followUpTitle: {
+  color: "#ddd",
+  fontSize: 17,
+  margin: "0 0 6px",
+},
+
+followUpMessage: {
+  color: "#666",
+  fontSize: 12,
+  lineHeight: 1.6,
+  marginBottom: 18,
+},
+
+questionGrid: {
+  display: "grid",
+  gridTemplateColumns: "repeat(3, 1fr)",
+  gap: 8,
+},
+
+questionButton: {
+  background: "#181818",
+  border: "1px solid rgba(255,255,255,0.08)",
+  borderRadius: 8,
+  padding: "11px",
+  color: "#888",
+  fontSize: 11,
+  cursor: "pointer",
+},
+
+questionBlock: {
+  marginBottom: 16,
+},
+
+questionLabel: {
+  color: "#aaa",
+  fontSize: 12,
+  fontWeight: 600,
+  margin: "0 0 8px",
+},
+
+optionGrid: {
+  display: "flex",
+  flexWrap: "wrap",
+  gap: 7,
+},
+
+optionButton: {
+  background: "#181818",
+  border: "1px solid rgba(255,255,255,0.08)",
+  borderRadius: 7,
+  padding: "9px 13px",
+  color: "#777",
+  fontSize: 11,
+  cursor: "pointer",
+  transition: "all 0.15s",
+},
+
+optionButtonSelected: {
+  background: "rgba(252,76,2,0.12)",
+  border: `1px solid ${ORANGE}`,
+  color: "#fff",
+},
+
+refineButton: {
+  marginTop: 8,
+  background: ORANGE,
+  border: "none",
+  borderRadius: 8,
+  padding: "12px 20px",
+  color: "#fff",
+  fontSize: 12,
+  fontWeight: 800,
+  cursor: "pointer",
+},
+
+refineButtonDisabled: {
+  opacity: 0.3,
+  cursor: "not-allowed",
+},
 };
