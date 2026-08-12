@@ -1,84 +1,131 @@
 # SCOACH — AI Training Dashboard
 
-A personal fitness dashboard that connects to your Strava account and uses Claude AI to give personalized coaching insights, visualize your training data, and generate shareable stats cards.
+Scoach is a personal AI-powered training dashboard that connects to Strava and turns your training data into actionable insights.
 
+It combines training analytics, performance trends, heart-rate data, and Claude AI to help athletes understand their current fitness, identify areas for improvement, and receive personalized training recommendations.
 
 ## Features
 
-- **Strava OAuth** — secure login with your Strava account
-- **Training Dashboard** — weekly mileage, pace trends, activity breakdown charts
-- **AI Coach** — onboarding flow + personalized coaching report powered by Claude
-- **Activities** — full activity list with filters and detail view
-- **Share Card** — auto-generated monthly stats card with AI caption
+### 📊 Performance Analytics
+
+- Training volume and weekly mileage analysis
+- Pace and performance trends
+- Activity type breakdown
+- Training volume over selectable time ranges
+- Performance summaries across different periods
+- Pace analysis and pace trends
+- Heart-rate data from Strava activities
+- Weekly performance tracking
+
+### 🤖 AI Coach
+
+- Personalized coaching analysis powered by Anthropic Claude
+- Uses recent Strava training data to generate recommendations
+- Considers:
+  - Training goal
+  - Training frequency
+  - Running experience
+  - Running history
+  - Distance
+  - Pace
+  - Heart rate
+  - Recent training load
+- Generates:
+  - Current fitness assessment
+  - Key training statistics
+  - Strengths
+  - Areas of concern
+  - Weekly training plan
+  - Main training focus
+- Interactive follow-up questions allow the athlete to provide additional context
+- AI can refine the training plan based on additional athlete input
+- AI results are cached locally to avoid unnecessary Claude API calls
+
+### 🏃 Activities
+
+- View recent Strava activities
+- Activity filtering and detailed activity information
+- Displays running and cross-training data
+- Stores activity data for analytics
+
+### 📈 Training Dashboard
+
+- Overview of recent training
+- Weekly activity summaries
+- Training trends
+- Pace and volume visualizations
+- Performance metrics based on Strava data
+
+### 🖼️ Share Card
+
+- Generates a visual summary of training statistics
+- Monthly performance statistics
+- AI-generated captions for sharing training progress
+
+### 🔐 Strava Integration
+
+- Strava OAuth authentication
+- Secure session-based authentication
+- Retrieves activity data directly from the Strava API
+- Automatically stores activity data for analysis
+
+---
 
 ## Tech Stack
 
-- **Frontend:** React, Recharts, React Router
-- **Backend:** Node.js, Express, express-session
-- **APIs:** Strava API, Anthropic Claude API
+### Frontend
 
-## Getting Started
+- React
+- React Router
+- Recharts
+- Axios
 
-### 1. Clone the repo
+### Backend
 
-```bash
-git clone https://github.com/yourusername/scoach.git
-cd scoach
-```
+- Node.js
+- Express
+- express-session
+- PostgreSQL
 
-### 2. Set up the backend
+### APIs
 
-```bash
-cd server
-npm install
-```
+- Strava API
+- Anthropic Claude API
 
-Create a `.env` file in the `server/` folder:
+### Data & Analytics
 
-```env
-STRAVA_CLIENT_ID=your_strava_client_id
-STRAVA_CLIENT_SECRET=your_strava_client_secret
-STRAVA_REDIRECT_URI=http://localhost:3000/callback
-ANTHROPIC_API_KEY=your_anthropic_api_key
-SESSION_SECRET=any_random_string
-PORT=5001
-```
+- PostgreSQL
+- Strava activity data
+- Heart-rate metrics
+- Pace and distance analysis
+- Time-range based analytics
 
-> Get your Strava API credentials at https://www.strava.com/settings/api
-> Get your Anthropic API key at https://console.anthropic.com
+---
 
-### 3. Set up the frontend
+## Architecture
 
-```bash
-cd ../client
-npm install
-```
-
-### 4. Run the app
-
-In two separate terminals:
-
-```bash
-# Terminal 1 — backend
-cd server && node index.js
-
-# Terminal 2 — frontend
-cd client && npm start
-```
-
-Visit `http://localhost:3000` and connect your Strava account.
-
-## Project Structure
-
-```
-scoach/
-├── client/               # React frontend
-│   └── src/
-│       ├── components/   # AICoach, Activities, Share
-│       ├── pages/        # Landing, Dashboard, Callback
-│       └── utils/        # api.js
-└── server/               # Express backend
-    ├── routes/           # auth.js, strava.js, ai.js
-    └── index.js
-```
-
+```text
+                    ┌─────────────────┐
+                    │     Strava      │
+                    │      API        │
+                    └────────┬────────┘
+                             │
+                             ▼
+┌──────────────┐      ┌───────────────┐
+│              │      │    Express    │
+│    React     │◄────►│    Backend    │
+│   Frontend   │      │               │
+│              │      └───────┬───────┘
+└──────────────┘              │
+                              ▼
+                       ┌───────────────┐
+                       │  PostgreSQL   │
+                       │    Database   │
+                       └───────────────┘
+                              │
+                              │ Training Data
+                              ▼
+                       ┌───────────────┐
+                       │ Claude AI API │
+                       │   AI Coach    │
+                       └───────────────┘
